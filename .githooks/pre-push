@@ -1,0 +1,42 @@
+#!/usr/bin/env sh
+# FirebaseAuth.NET pre-push gate.
+#  - Blocks direct pushes to (and deletion of) master/main: push a branch and open a PR.
+#  - Blocks pushing new commits whose subject breaks the rules in commit-rules.sh.
+# The master ruleset on GitHub enforces the first rule server-side too.
+# Enable once per clone:  git config core.hooksPath .githooks
+
+. "$(dirname "$0")/commit-rules.sh"
+
+zero=0000000000000000000000000000000000000000
+status=0
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/main|refs/heads/master)
+      echo "pre-push: direct push to (or deletion of) ${remote_ref#refs/heads/} is blocked. Push a branch and open a PR." >&2
+      status=1
+      continue
+      ;;
+    refs/tags/*)
+      continue
+      ;;
+  esac
+
+  [ "$local_sha" = "$zero" ] && continue
+
+  # Only commits not yet on any remote branch (old history is grandfathered).
+  bad=0
+  for c in $(git rev-list --no-merges "$local_sha" --not --remotes); do
+    subject=$(git log -1 --format=%s "$c")
+    if ! msg=$(fa_check_subject "$subject"); then
+      echo "pre-push: commit $(git rev-parse --short "$c"): $msg" >&2
+      bad=1
+    fi
+  done
+  if [ $bad -ne 0 ]; then
+    echo "          Reword them (git rebase -i, \"reword\"), then push again." >&2
+    status=1
+  fi
+done
+
+exit $status

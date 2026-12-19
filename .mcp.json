@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "nuget": {
+      "command": "dotnet",
+      "args": ["dnx", "NuGet.Mcp.Server@1.4.23", "--yes"]
+    },
+    "microsoft-learn": {
+      "type": "http",
+      "url": "https://learn.microsoft.com/api/mcp"
+    }
+  }
+}
