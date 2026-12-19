@@ -25,11 +25,12 @@ jobs:
       - name: Setup .NET SDKs
         uses: actions/setup-dotnet@v4
         with:
-          # Runtimes for every target framework, so tests can run on each of them.
+          # SDK 11 builds every target (incl. net11.0); the older runtimes let tests run on each of them.
           dotnet-version: |
             8.0.x
             9.0.x
             10.0.x
+            11.0.x
 
       - name: Restore
         run: dotnet restore
