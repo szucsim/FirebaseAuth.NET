@@ -28,8 +28,11 @@ jobs:
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v4
         with:
-          # Use a modern SDK that can build net8/net9/net10 multi-targeted projects
-          dotnet-version: '10.0.x'
+          # SDK 10 builds the net8/net9/net10 library; the 8.0 runtime is needed
+          # to run the test project's net8.0 target.
+          dotnet-version: |
+            8.0.x
+            10.0.x
 
       - name: Set package version from tag
         shell: bash
