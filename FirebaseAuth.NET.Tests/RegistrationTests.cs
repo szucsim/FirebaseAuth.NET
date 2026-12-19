@@ -98,4 +98,15 @@ public class RegistrationTests
         Assert.Null(await ctx.Service.RegisterAsync("user@example.com", "pw"));
         Assert.Single(ctx.Handler.Requests);
     }
+
+    [Fact]
+    public async Task SignUp_is_not_retried_on_server_error()
+    {
+        var ctx = new AuthTestContext();
+        ctx.Handler.RespondFirebaseError("UNAVAILABLE", HttpStatusCode.ServiceUnavailable);
+
+        Assert.Null(await ctx.Service.RegisterAsync("user@example.com", "secret123"));
+        var request = Assert.Single(ctx.Handler.Requests);
+        Assert.Equal("/v1/accounts:signUp", request.Path);
+    }
 }

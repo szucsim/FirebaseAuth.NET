@@ -123,4 +123,86 @@ public class TokenRefreshTests
         Assert.Contains("\"idToken\":\"new-id-token\"", ctx.Handler.Requests[1].Body);
         Assert.Null(ctx.StoredUser);
     }
+
+    [Fact]
+    public async Task Concurrent_callers_share_a_single_refresh()
+    {
+        var ctx = new AuthTestContext();
+        ctx.StoreUser(ExpiredUser());
+        var gate = new TaskCompletionSource();
+        ctx.Handler.RespondWith(async _ =>
+        {
+            await gate.Task; // hold the refresh in flight so the other callers queue behind it
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(RefreshResponse) };
+        });
+
+        var calls = Enumerable.Range(0, 10).Select(_ => ctx.Service.GetCurrentUserAsync()).ToArray();
+        await Task.Delay(100);
+        gate.SetResult();
+        var users = await Task.WhenAll(calls);
+
+        Assert.Single(ctx.Handler.Requests);
+        Assert.All(users, u => Assert.Equal("new-id-token", u!.IdToken));
+    }
+
+    [Fact]
+    public async Task Refreshed_user_keeps_stored_email()
+    {
+        var ctx = new AuthTestContext();
+        ctx.StoreUser(ExpiredUser());
+        ctx.Handler.RespondJson(HttpStatusCode.OK, RefreshResponse);
+
+        var user = await ctx.Service.GetCurrentUserAsync();
+
+        Assert.Equal("user@example.com", user!.Email);
+        Assert.Equal("user@example.com", ctx.StoredUser!.Email);
+    }
+
+    [Fact]
+    public async Task Token_inside_skew_window_is_refreshed_early()
+    {
+        var ctx = new AuthTestContext(); // default skew: 1 minute
+        ctx.StoreUser(new FirebaseUser { IdToken = "id", RefreshToken = "rt", LocalId = "uid-1", ExpiryUtc = DateTime.UtcNow.AddSeconds(30) });
+        ctx.Handler.RespondJson(HttpStatusCode.OK, RefreshResponse);
+
+        var user = await ctx.Service.GetCurrentUserAsync();
+
+        Assert.Single(ctx.Handler.Requests);
+        Assert.Equal("new-id-token", user!.IdToken);
+    }
+
+    [Fact]
+    public async Task Zero_skew_refreshes_only_after_expiry()
+    {
+        var ctx = new AuthTestContext(new FirebaseAuthOptions { TokenRefreshSkew = TimeSpan.Zero });
+        ctx.StoreUser(new FirebaseUser { IdToken = "id", RefreshToken = "rt", LocalId = "uid-1", ExpiryUtc = DateTime.UtcNow.AddSeconds(30) });
+
+        var user = await ctx.Service.GetCurrentUserAsync();
+
+        Assert.Empty(ctx.Handler.Requests);
+        Assert.Equal("id", user!.IdToken);
+    }
+
+    [Fact]
+    public async Task Failed_refresh_of_expired_token_returns_null()
+    {
+        var ctx = new AuthTestContext();
+        ctx.StoreUser(ExpiredUser());
+        ctx.Handler.RespondFirebaseError("INVALID_REFRESH_TOKEN");
+
+        Assert.Null(await ctx.Service.GetCurrentUserAsync());
+    }
+
+    [Fact]
+    public async Task Failed_early_refresh_keeps_still_valid_token()
+    {
+        var ctx = new AuthTestContext();
+        ctx.StoreUser(new FirebaseUser { IdToken = "id", RefreshToken = "rt", LocalId = "uid-1", ExpiryUtc = DateTime.UtcNow.AddSeconds(30) });
+        ctx.Handler.RespondFirebaseError("INVALID_REFRESH_TOKEN");
+
+        var user = await ctx.Service.GetCurrentUserAsync();
+
+        Assert.Single(ctx.Handler.Requests);
+        Assert.Equal("id", user!.IdToken);
+    }
 }

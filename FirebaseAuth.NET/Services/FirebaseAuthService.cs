@@ -184,6 +184,9 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
                 var refreshed = await RefreshTokenAsync(latest.RefreshToken, ct);
                 if (refreshed == null)
                 {
+                    // Early refresh (inside the skew window) failed: the stored token still works, so keep using it.
+                    if (!latest.IsExpired) return latest;
+
                     // Refresh failed: the stored token is expired and unusable, so report no user.
                     _logger.LogWarning("Token refresh failed; returning no current user.");
                     return null;
