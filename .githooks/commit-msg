@@ -1,0 +1,20 @@
+#!/usr/bin/env sh
+# Rejects commits whose subject breaks the rules in commit-rules.sh.
+# Enable once per clone:  git config core.hooksPath .githooks
+
+. "$(dirname "$0")/commit-rules.sh"
+
+# First line that is not a comment = subject
+subject=$(grep -v '^#' "$1" | sed -n '/[^[:space:]]/{p;q;}' | sed 's/[[:space:]]*$//')
+
+if [ -z "$subject" ]; then
+  echo "commit-msg: empty commit message." >&2
+  exit 1
+fi
+
+if ! msg=$(fa_check_subject "$subject"); then
+  echo "commit-msg: $msg" >&2
+  echo "           Format: <type>(<scope>): <what changed>   e.g. fix(refresh): keep the email on refresh" >&2
+  exit 1
+fi
+exit 0

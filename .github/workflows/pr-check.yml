@@ -1,0 +1,50 @@
+name: PR check
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  title-and-description:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: PR title follows the commit subject rules
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if ! msg=$(sh .githooks/commit-rules.sh "$TITLE"); then
+            echo "::error title=PR title::$msg"
+            exit 1
+          fi
+
+      - name: PR description has every section and links an issue
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          # Drop HTML comments (template hints) before checking.
+          clean=$(printf '%s' "$BODY" | tr -d '\r' | perl -0pe 's/<!--.*?-->//gs')
+          fail=0
+          for section in "What" "Why" "How tested"; do
+            content=$(printf '%s\n' "$clean" | awk -v h="## $section" '
+              $0 == h { on = 1; next }
+              /^## / { on = 0 }
+              on' | grep -Ev '^\s*$|^Closes #\s*$' || true)
+            if [ -z "$content" ]; then
+              echo "::error title=PR description::Section \"## $section\" is missing or empty."
+              fail=1
+            fi
+          done
+          if ! printf '%s' "$clean" | grep -Eiq '(closes|fixes|resolves|refs) #[0-9]+|no issue:'; then
+            echo "::error title=PR description::Link an issue (\"Closes #123\" / \"Refs #123\") or write \"No issue: <reason>\"."
+            fail=1
+          fi
+          exit $fail
+
+# Individual commit subjects are enforced locally (.githooks/commit-msg and pre-push).
+# PRs are squash-merged, so the PR title becomes the commit on master.
+# Owner approval is enforced by the master ruleset (CODEOWNERS), not by a job here.
