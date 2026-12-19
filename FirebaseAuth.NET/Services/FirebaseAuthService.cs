@@ -26,6 +26,10 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
 
     private readonly AsyncRetryPolicy<HttpResponseMessage> _retryPolicy;
 
+    // Ensures only one token refresh runs at a time; concurrent callers wait and reuse its result.
+    private readonly SemaphoreSlim _refreshLock = new(1, 1);
+    private readonly TimeSpan _refreshSkew;
+
     /// <summary>
     /// Creates a new service instance (registration allowed by default).
     /// </summary>
@@ -43,6 +47,7 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
         _storage = storage;
         _apiKey = apiKey;
         _options = options ?? new FirebaseAuthOptions();
+        _refreshSkew = _options.TokenRefreshSkew > TimeSpan.Zero ? _options.TokenRefreshSkew : TimeSpan.Zero;
 
         _retryPolicy = Policy<HttpResponseMessage>
             .Handle<HttpRequestException>()
@@ -116,8 +121,9 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
             }
 
             var payload = new { email, password, returnSecureToken = true };
-            var response = await _retryPolicy.ExecuteAsync(() =>
-                _http.PostAsJsonAsync($"{BaseUrl}/accounts:signUp?key={_apiKey}", payload, ct));
+            // Sign-up is not idempotent: if a 5xx/timeout happens after Firebase already created the account,
+            // a retry would fail with EMAIL_EXISTS and hide the real outcome. So it is sent exactly once.
+            var response = await _http.PostAsJsonAsync($"{BaseUrl}/accounts:signUp?key={_apiKey}", payload, ct);
 
             if (!response.IsSuccessStatusCode)
             {
@@ -162,23 +168,39 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
     {
         try
         {
-            var json = await _storage.GetAsync(StoredUserKey);
-            if (string.IsNullOrEmpty(json)) return null;
-
-            var user = JsonSerializer.Deserialize<FirebaseUser>(json);
+            var user = await LoadUserAsync();
             if (user == null) return null;
 
-            if (user.IsExpired)
-            {
-                var refreshed = await RefreshTokenAsync(user.RefreshToken, ct);
-                if (refreshed != null)
-                {
-                    await SaveUserAsync(refreshed);
-                    return refreshed;
-                }
-            }
+            if (!NeedsRefresh(user)) return user;
 
-            return user;
+            await _refreshLock.WaitAsync(ct);
+            try
+            {
+                // Another caller may have refreshed (or logged out) while we waited for the lock.
+                var latest = await LoadUserAsync();
+                if (latest == null) return null;
+                if (!NeedsRefresh(latest)) return latest;
+
+                var refreshed = await RefreshTokenAsync(latest.RefreshToken, ct);
+                if (refreshed == null)
+                {
+                    // Early refresh (inside the skew window) failed: the stored token still works, so keep using it.
+                    if (!latest.IsExpired) return latest;
+
+                    // Refresh failed: the stored token is expired and unusable, so report no user.
+                    _logger.LogWarning("Token refresh failed; returning no current user.");
+                    return null;
+                }
+
+                // The securetoken endpoint does not return the email; keep the one we already know.
+                refreshed.Email ??= latest.Email;
+                await SaveUserAsync(refreshed);
+                return refreshed;
+            }
+            finally
+            {
+                _refreshLock.Release();
+            }
         }
         catch (FirebaseAuthException ex)
         {
@@ -435,12 +457,14 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
             using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
             var root = doc.RootElement;
 
+            var expiresIn = root.GetProperty("expires_in").GetString() ?? "3600";
             return new FirebaseUser
             {
                 IdToken = root.GetProperty("id_token").GetString() ?? "",
                 RefreshToken = root.GetProperty("refresh_token").GetString() ?? "",
                 LocalId = root.GetProperty("user_id").GetString() ?? "",
-                ExpiryUtc = DateTime.UtcNow.AddSeconds(int.Parse(root.GetProperty("expires_in").GetString() ?? "3600"))
+                ExpiresIn = expiresIn,
+                ExpiryUtc = DateTime.UtcNow.AddSeconds(int.Parse(expiresIn))
             };
         }
         catch (FirebaseAuthException ex)
@@ -476,6 +500,14 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
             }
             _logger.LogError(ex, "Error clearing stored user data");
         }
+    }
+
+    private bool NeedsRefresh(FirebaseUser user) => DateTime.UtcNow >= user.ExpiryUtc - _refreshSkew;
+
+    private async Task<FirebaseUser?> LoadUserAsync()
+    {
+        var json = await _storage.GetAsync(StoredUserKey);
+        return string.IsNullOrEmpty(json) ? null : JsonSerializer.Deserialize<FirebaseUser>(json);
     }
 
     private async Task SaveUserAsync(FirebaseUser user)

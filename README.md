@@ -1,9 +1,9 @@
 # 🔐 FirebaseAuth.NET
 
-A simple, cross-platform **Firebase Authentication** library for MAUI, Blazor, Console, etc. targeting .NET 8, .NET 9, or .NET 10.
+A simple, cross-platform **Firebase Authentication** library for MAUI, Blazor, Console, etc. targeting .NET 8, .NET 9, .NET 10, or .NET 11.
 Supports **Email + Password** login, registration, password reset, token persistence with secure storage abstraction, account deletion (unregister), password change, email change flow, user profile refresh, and granular error mapping.
 
-Current version: 1.9.0
+Current version: 1.10.0
 
 ---
 
@@ -26,9 +26,10 @@ NuGet: https://www.nuget.org/packages/FirebaseAuth.NET
 ✅ Change Password  
 ✅ Start Email Change Flow (verify & change)  
 ✅ Refresh User Info (accounts:lookup)  
-✅ Auto Token Refresh  
+✅ Auto Token Refresh (a little before expiry; concurrent callers share one refresh)  
+✅ One-line DI registration: `services.AddFirebaseAuth<TStorage>(apiKey)`  
 ✅ Reusable SecureStorage abstraction  
-✅ Works in MAUI, Blazor, WPF, ASP.NET, or Console apps targeting .NET 8, .NET 9, or .NET 10  
+✅ Works in MAUI, Blazor, WPF, ASP.NET, or Console apps targeting .NET 8, .NET 9, .NET 10, or .NET 11  
 ✅ Account deletion (Unregister)  
 ✅ Typed errors via `FirebaseAuthException` and `AuthErrorReason`  
 ✅ Robust Firebase error payload parsing (nested message formats)
@@ -77,7 +78,6 @@ public class MauiSecureStorage : ISecureStorage
 `MauiProgram.cs`
 ```csharp
 using FirebaseAuth.NET.Services;
-using FirebaseAuth.NET.Storage;
 using MyApp.Storage;
 
 public static class MauiProgram
@@ -86,25 +86,41 @@ public static class MauiProgram
     {
         var builder = MauiApp.CreateBuilder();
 
-        builder.Services.AddSingleton<ISecureStorage, MauiSecureStorage>();
-        builder.Services.AddSingleton<IFirebaseAuthService>(sp =>
-        {
-            var logger = sp.GetRequiredService<ILogger<FirebaseAuthService>>();
-            var storage = sp.GetRequiredService<ISecureStorage>();
-            var http = new HttpClient();
-            var apiKey = "YOUR_FIREBASE_API_KEY"; // from Firebase Console
-            var options = new FirebaseAuthOptions
+        // Registers MauiSecureStorage as ISecureStorage and IFirebaseAuthService as a singleton.
+        builder.Services.AddFirebaseAuth<MauiSecureStorage>(
+            "YOUR_FIREBASE_API_KEY", // from Firebase Console
+            new FirebaseAuthOptions
             {
                 ThrowOnError = true,
-                // AllowRegistration = false // optional
-            };
-            return new FirebaseAuthService(http, logger, storage, apiKey, options);
-        });
+                // AllowRegistration = false,                      // optional
+                // TokenRefreshSkew = TimeSpan.FromMinutes(5),     // optional, default 1 minute
+            });
 
         return builder.Build();
     }
 }
 ```
+
+`AddFirebaseAuth` lives in the `Microsoft.Extensions.DependencyInjection` namespace, so no extra `using` is needed. Notes:
+- If you already registered an `ISecureStorage`, use the non-generic `builder.Services.AddFirebaseAuth("YOUR_FIREBASE_API_KEY", options)`.
+- The service is registered as a **singleton** so token refreshes are shared across the app. Keep it a singleton if you register it by hand.
+- It uses the registered `ILogger<FirebaseAuthService>` when logging is set up, and a no-op logger otherwise.
+
+<details>
+<summary>Manual registration (without the helper)</summary>
+
+```csharp
+builder.Services.AddSingleton<ISecureStorage, MauiSecureStorage>();
+builder.Services.AddSingleton<IFirebaseAuthService>(sp =>
+{
+    var logger = sp.GetRequiredService<ILogger<FirebaseAuthService>>();
+    var storage = sp.GetRequiredService<ISecureStorage>();
+    var http = new HttpClient();
+    var options = new FirebaseAuthOptions { ThrowOnError = true };
+    return new FirebaseAuthService(http, logger, storage, "YOUR_FIREBASE_API_KEY", options);
+});
+```
+</details>
 
 ---
 
@@ -290,13 +306,15 @@ Console.WriteLine(deleted ? "Account deleted." : "Account deletion failed.");
 ## 🧩 Advanced
 - Provide custom `ISecureStorage` (KeyChain/Keystore, DPAPI, file, memory for tests).
 - Disable registration: `new FirebaseAuthOptions { AllowRegistration = false }`.
+- Refresh earlier or later: `new FirebaseAuthOptions { TokenRefreshSkew = TimeSpan.FromMinutes(5) }` (default 1 minute; `TimeSpan.Zero` refreshes only after expiry).
 - Fine-tune error strategy: `ThrowOnError = true` to receive typed exceptions instead of null/false.
 - Wrap service behind your own auth facade for app-specific logic.
 
 ---
 
 ## 🌐 Cross-platform notes
-- Uses `ILogger` and Polly for transient retry (timeouts, 5xx, 429).
+- Uses `ILogger` and Polly for transient retry (timeouts, 5xx, 429). Sign-up (`RegisterAsync`) is sent once and never retried, so a retry can't turn a slow success into `EmailExists`.
+- `GetCurrentUserAsync` refreshes the token under a lock: when many calls arrive with an expiring token, only one refresh request is made and the others reuse its result.
 - No platform-specific code in core library (pure .NET).
 - Works in Blazor WASM (Google endpoints support CORS).
 
