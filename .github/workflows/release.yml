@@ -10,15 +10,15 @@ permissions:
   contents: read
 
 jobs:
-  build-pack-publish:
+  build-pack:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Cache NuGet packages
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.nuget/packages
           key: nuget-packages-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
@@ -26,7 +26,7 @@ jobs:
             nuget-packages-${{ runner.os }}-
 
       - name: Setup .NET SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v5
         with:
           # The newest SDK (11) builds every target; the older runtimes let
           # `dotnet test` run test projects that target net8/net9/net10.
@@ -36,13 +36,21 @@ jobs:
             10.0.x
             11.0.x
 
-      - name: Set package version from tag
+      - name: Set package version
         shell: bash
         run: |
-          TAG=${GITHUB_REF#refs/tags/}
-          PACKAGE_VERSION=${TAG#v}
-          echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> $GITHUB_ENV
-          echo "Tag: $TAG -> Package version: $PACKAGE_VERSION"
+          CSPROJ_VERSION=$(grep -oPm1 '(?<=<Version>)[^<]+' FirebaseAuth.NET/FirebaseAuth.NET.csproj)
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            PACKAGE_VERSION=${GITHUB_REF#refs/tags/v}
+            if [ "$PACKAGE_VERSION" != "$CSPROJ_VERSION" ]; then
+              echo "::error::Tag v$PACKAGE_VERSION does not match <Version>$CSPROJ_VERSION</Version> in the csproj"; exit 1
+            fi
+          else
+            # Manual run (workflow_dispatch): build, test and pack the csproj version; nothing is published.
+            PACKAGE_VERSION=$CSPROJ_VERSION
+          fi
+          echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> "$GITHUB_ENV"
+          echo "Package version: $PACKAGE_VERSION"
 
       - name: Restore
         run: dotnet restore
@@ -62,15 +70,49 @@ jobs:
             -o ./artifacts \
             /p:PackageVersion=${{ env.PACKAGE_VERSION }}
 
+      - name: Upload package
+        uses: actions/upload-artifact@v6
+        with:
+          name: nupkg
+          path: artifacts/*.nupkg
+          if-no-files-found: error
+
+  # Separate job so only the push can request the OIDC token; restore/build/test (and any
+  # package code they run) never see it.
+  publish:
+    needs: build-pack
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # NuGet trusted publishing exchanges the GitHub OIDC token for a short-lived API key
+
+    steps:
+      - name: Download package
+        uses: actions/download-artifact@v7
+        with:
+          name: nupkg
+          path: artifacts
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      # Trusted publishing: needs a policy on nuget.org (owner szucsim, repo FirebaseAuth.NET,
+      # workflow release.yml) and the NUGET_USER secret = nuget.org profile name (not the email).
+      # The temporary key lasts 1 hour, so log in right before pushing.
+      - name: NuGet login (OIDC -> temporary API key)
+        id: nuget-login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
       - name: Publish to NuGet
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
           NUGET_SOURCE: https://api.nuget.org/v3/index.json
         run: |
-          if [ -z "$NUGET_API_KEY" ]; then
-            echo "Missing NUGET_API_KEY secret"; exit 1
-          fi
           for pkg in artifacts/*.nupkg; do
             echo "Pushing $pkg to $NUGET_SOURCE"
             dotnet nuget push "$pkg" --api-key "$NUGET_API_KEY" --source "$NUGET_SOURCE" --skip-duplicate

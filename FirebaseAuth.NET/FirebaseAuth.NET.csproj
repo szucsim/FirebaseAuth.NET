@@ -23,7 +23,7 @@
     <NoWarn>$(NoWarn);1591</NoWarn>
 
     <PackageReleaseNotes>
-      1.10.0: Token refresh is serialized (concurrent callers share one refresh), happens TokenRefreshSkew (default 1 minute) before expiry, keeps the stored Email, and GetCurrentUserAsync returns null (instead of the expired user) when refreshing an expired token fails. RegisterAsync (signUp) is no longer retried. Added AddFirebaseAuth() / AddFirebaseAuth&lt;TStorage&gt;() DI registration helpers.
+      1.10.0: Added a net11.0 target. Token refresh is serialized (concurrent callers share one refresh), happens TokenRefreshSkew (default 1 minute) before expiry, keeps the stored Email, and GetCurrentUserAsync returns null (instead of the expired user) when refreshing an expired token fails. RegisterAsync (signUp) is no longer retried. Added AddFirebaseAuth() / AddFirebaseAuth&lt;TStorage&gt;() DI registration helpers.
       1.9.0: Added ResendEmailVerificationAsync for existing users; resends only when email is not yet verified.
       1.8.0: RegisterAsync now sends Firebase email verification immediately after successful registration.
       1.7.1: Added mappings for MISSING_REFRESH_TOKEN and INVALID_REFRESH_TOKEN; clarified docs about token vs refresh token invalidation and email change reauthentication flow.
