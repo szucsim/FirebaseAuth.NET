@@ -1,6 +1,6 @@
 # 🔐 FirebaseAuth.NET
 
-A simple, cross-platform **Firebase Authentication** library for MAUI, Blazor, Console, etc. targeting .NET 8, .NET 9, or .NET 10.
+A simple, cross-platform **Firebase Authentication** library for MAUI, Blazor, Console, etc. targeting .NET 8, .NET 9, .NET 10, or .NET 11.
 Supports **Email + Password** login, registration, password reset, token persistence with secure storage abstraction, account deletion (unregister), password change, email change flow, user profile refresh, and granular error mapping.
 
 Current version: 1.10.0
@@ -29,7 +29,7 @@ NuGet: https://www.nuget.org/packages/FirebaseAuth.NET
 ✅ Auto Token Refresh (a little before expiry; concurrent callers share one refresh)  
 ✅ One-line DI registration: `services.AddFirebaseAuth<TStorage>(apiKey)`  
 ✅ Reusable SecureStorage abstraction  
-✅ Works in MAUI, Blazor, WPF, ASP.NET, or Console apps targeting .NET 8, .NET 9, or .NET 10  
+✅ Works in MAUI, Blazor, WPF, ASP.NET, or Console apps targeting .NET 8, .NET 9, .NET 10, or .NET 11  
 ✅ Account deletion (Unregister)  
 ✅ Typed errors via `FirebaseAuthException` and `AuthErrorReason`  
 ✅ Robust Firebase error payload parsing (nested message formats)
