@@ -171,11 +171,17 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
             if (user.IsExpired)
             {
                 var refreshed = await RefreshTokenAsync(user.RefreshToken, ct);
-                if (refreshed != null)
+                if (refreshed == null)
                 {
-                    await SaveUserAsync(refreshed);
-                    return refreshed;
+                    // Refresh failed: the stored token is expired and unusable, so report no user.
+                    _logger.LogWarning("Token refresh failed; returning no current user.");
+                    return null;
                 }
+
+                // The securetoken refresh response does not include the email, so keep the stored one.
+                refreshed.Email ??= user.Email;
+                await SaveUserAsync(refreshed);
+                return refreshed;
             }
 
             return user;
@@ -435,12 +441,14 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
             using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
             var root = doc.RootElement;
 
+            var expiresIn = root.GetProperty("expires_in").GetString() ?? "3600";
             return new FirebaseUser
             {
                 IdToken = root.GetProperty("id_token").GetString() ?? "",
                 RefreshToken = root.GetProperty("refresh_token").GetString() ?? "",
                 LocalId = root.GetProperty("user_id").GetString() ?? "",
-                ExpiryUtc = DateTime.UtcNow.AddSeconds(int.Parse(root.GetProperty("expires_in").GetString() ?? "3600"))
+                ExpiresIn = expiresIn,
+                ExpiryUtc = DateTime.UtcNow.AddSeconds(int.Parse(expiresIn))
             };
         }
         catch (FirebaseAuthException ex)
