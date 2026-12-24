@@ -144,8 +144,13 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
                 ["providerId"] = providerId,
                 ["continueUri"] = redirectUri.AbsoluteUri
             };
-            // Google's default flow returns tokens in the URL; ask for a single-use code instead.
-            if (providerId == "google.com") payload["authFlowType"] = "CODE_FLOW";
+            if (providerId == "google.com")
+            {
+                // Google's default flow returns tokens in the URL; ask for a single-use code instead.
+                payload["authFlowType"] = "CODE_FLOW";
+                // Needed for the user's name and photo.
+                payload["oauthScope"] = "profile";
+            }
 
             using var response = await _retryPolicy.ExecuteAsync(() =>
                 _http.PostAsJsonAsync($"{BaseUrl}/accounts:createAuthUri?key={_apiKey}", payload, ct));
@@ -662,8 +667,8 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
     private static void KeepProfile(FirebaseUser target, FirebaseUser source)
     {
         target.ProviderId ??= source.ProviderId;
-        target.DisplayName ??= source.DisplayName;
-        target.PhotoUrl ??= source.PhotoUrl;
+        if (string.IsNullOrEmpty(target.DisplayName)) target.DisplayName = source.DisplayName;
+        if (string.IsNullOrEmpty(target.PhotoUrl)) target.PhotoUrl = source.PhotoUrl;
     }
 
     private bool NeedsRefresh(FirebaseUser user) => DateTime.UtcNow >= user.ExpiryUtc - _refreshSkew;

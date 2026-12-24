@@ -102,7 +102,8 @@ public class ProviderLoginTests
         var ctx = new AuthTestContext();
         ctx.Handler
             .RespondJson(HttpStatusCode.OK, ProviderResponse)
-            .RespondJson(HttpStatusCode.OK, AuthTestContext.AuthResponseJson(idToken: "after-change"));
+            .RespondJson(HttpStatusCode.OK,
+                """{ "idToken": "after-change", "refreshToken": "r2", "localId": "uid-1", "expiresIn": "3600", "displayName": "", "photoUrl": "" }""");
         await ctx.Service.LoginWithProviderAsync(GoogleToken);
 
         Assert.True(await ctx.Service.ChangePasswordAsync("secret123"));
@@ -173,6 +174,7 @@ public class ProviderLoginTests
         Assert.Equal("google.com", Body(start).GetProperty("providerId").GetString());
         Assert.Equal("https://demo.web.app/auth", Body(start).GetProperty("continueUri").GetString());
         Assert.Equal("CODE_FLOW", Body(start).GetProperty("authFlowType").GetString());
+        Assert.Equal("profile", Body(start).GetProperty("oauthScope").GetString());
 
         var finish = ctx.Handler.Requests[1];
         Assert.Equal("/v1/accounts:signInWithIdp", finish.Path);
