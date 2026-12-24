@@ -317,4 +317,17 @@ public class ProviderLoginTests
         Assert.Equal("google.com", user.ProviderId);
         Assert.Equal("New Name", ctx.StoredUser!.DisplayName);
     }
+
+    [Fact]
+    public async Task Email_is_the_firebase_account_address_when_the_provider_address_differs()
+    {
+        var ctx = new AuthTestContext();
+        ctx.Handler.RespondJson(HttpStatusCode.OK,
+            """{ "idToken": "i", "refreshToken": "r", "localId": "uid-1", "expiresIn": "3600", "email": "old@example.com", "originalEmail": "new@example.com" }""");
+
+        var user = await ctx.Service.LoginWithProviderAsync(GoogleToken);
+
+        Assert.Equal("new@example.com", user!.Email);
+        Assert.Equal("new@example.com", ctx.StoredUser!.Email);
+    }
 }

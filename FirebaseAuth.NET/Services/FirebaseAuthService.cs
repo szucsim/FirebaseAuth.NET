@@ -230,6 +230,12 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
 
             user.ExpiryUtc = DateTime.UtcNow.AddSeconds(int.Parse(user.ExpiresIn ?? "3600"));
 
+            // "email" is the address at the provider; "originalEmail" is the Firebase account's own, sent when they differ.
+            if (doc.RootElement.TryGetProperty("originalEmail", out var accountEmailEl) && accountEmailEl.GetString() is { Length: > 0 } accountEmail)
+            {
+                user.Email = accountEmail;
+            }
+
             // IsNewUser describes this login only, so it is returned but not persisted.
             var isNewUser = user.IsNewUser;
             user.IsNewUser = false;
