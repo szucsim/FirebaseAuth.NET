@@ -3,7 +3,7 @@
 A simple, cross-platform **Firebase Authentication** library for MAUI, Blazor, Console, etc. targeting .NET 8, .NET 9, .NET 10, or .NET 11.
 Supports **Email + Password** login, **Google and other provider logins**, registration, password reset, token persistence with secure storage abstraction, account deletion (unregister), password change, email change flow, user profile refresh, and granular error mapping.
 
-Current version: 1.10.0
+Current version: 1.11.0
 
 ---
 
