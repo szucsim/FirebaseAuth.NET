@@ -91,6 +91,13 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
 
             var user = await response.Content.ReadFromJsonAsync<FirebaseUser>(cancellationToken: ct);
             if (user == null) return null;
+            if (string.IsNullOrEmpty(user.IdToken))
+            {
+                // Firebase answers 200 without tokens when the account still needs a second factor.
+                throw new FirebaseAuthException(AuthErrorReason.Unknown,
+                    "Firebase login failed: no tokens were returned. The account may require a second factor, which is not supported.",
+                    null, (int)response.StatusCode);
+            }
 
             user.ExpiryUtc = DateTime.UtcNow.AddSeconds(int.Parse(user.ExpiresIn ?? "3600"));
             await SaveUserAsync(user);
@@ -526,8 +533,8 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
                 return false;
             }
 
-            // Clear local state after successful deletion
-            Logout();
+            // Clear local state after successful deletion, unless someone else signed in meanwhile
+            if (await IsStillSignedInAsync(current)) Logout();
             return true;
         }
         catch (FirebaseAuthException ex)
@@ -578,7 +585,8 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
 
             updated.ExpiryUtc = DateTime.UtcNow.AddSeconds(int.Parse(updated.ExpiresIn ?? "3600"));
             KeepProfile(updated, current);
-            await SaveUserAsync(updated);
+            // The password is changed either way, but a logout or new login made meanwhile must stay.
+            if (await IsStillSignedInAsync(current)) await SaveUserAsync(updated);
             return true;
         }
         catch (FirebaseAuthException ex)
@@ -681,6 +689,9 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
         var current = await GetCurrentUserAsync(ct);
         return current?.LocalId == before?.LocalId ? current : null;
     }
+
+    private async Task<bool> IsStillSignedInAsync(FirebaseUser user) =>
+        await LoadUserAsync() is { } stored && stored.LocalId == user.LocalId;
 
     private async Task<FirebaseUser?> LoadUserAsync()
     {
@@ -889,6 +900,16 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
             var root = doc.RootElement;
             if (root.TryGetProperty("users", out var usersEl) && usersEl.ValueKind == JsonValueKind.Array && usersEl.GetArrayLength() > 0)
             {
+                // The user may have logged out or switched accounts while the request was in flight. Otherwise
+                // update what is stored now, so tokens refreshed meanwhile are kept.
+                var stored = await LoadUserAsync();
+                if (stored == null || stored.LocalId != current.LocalId)
+                {
+                    _logger.LogInformation("RefreshUserInfo result dropped: the signed-in user changed.");
+                    return null;
+                }
+                current = stored;
+
                 var u = usersEl[0];
                 if (u.TryGetProperty("email", out var emailEl))
                 {
