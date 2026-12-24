@@ -286,4 +286,35 @@ public class ProviderLoginTests
 
         Assert.Empty(ctx.Handler.Requests);
     }
+
+    [Fact]
+    public async Task Empty_profile_values_from_a_password_login_become_null()
+    {
+        var ctx = new AuthTestContext();
+        ctx.Handler.RespondJson(HttpStatusCode.OK,
+            """{ "idToken": "i", "refreshToken": "r", "localId": "uid-1", "expiresIn": "3600", "displayName": "", "photoUrl": "" }""");
+
+        var user = await ctx.Service.LoginAsync("user@example.com", "secret123");
+
+        Assert.Null(user!.DisplayName);
+        Assert.Null(user.PhotoUrl);
+        Assert.Null(ctx.StoredUser!.DisplayName);
+    }
+
+    [Fact]
+    public async Task RefreshUserInfo_updates_the_profile()
+    {
+        var ctx = new AuthTestContext();
+        ctx.Handler
+            .RespondJson(HttpStatusCode.OK, ProviderResponse)
+            .RespondJson(HttpStatusCode.OK, """{ "users": [ { "localId": "uid-1", "email": "user@example.com", "displayName": "New Name" } ] }""");
+        await ctx.Service.LoginWithProviderAsync(GoogleToken);
+
+        var user = await ctx.Service.RefreshUserInfoAsync();
+
+        Assert.Equal("New Name", user!.DisplayName);
+        Assert.Null(user.PhotoUrl);
+        Assert.Equal("google.com", user.ProviderId);
+        Assert.Equal("New Name", ctx.StoredUser!.DisplayName);
+    }
 }

@@ -230,4 +230,24 @@ public class TokenRefreshTests
         Assert.Equal(logout ? null : "uid-b", user?.LocalId);
         Assert.Equal(logout ? null : "uid-b", ctx.StoredUser?.LocalId);
     }
+
+    [Fact]
+    public async Task Account_change_is_aborted_when_another_user_signs_in_during_the_refresh()
+    {
+        var ctx = new AuthTestContext();
+        ctx.StoreUser(new FirebaseUser { IdToken = "a", RefreshToken = "refresh-a", LocalId = "uid-a", ExpiryUtc = DateTime.UtcNow.AddMinutes(-5) });
+        ctx.Handler.RespondWith(_ =>
+        {
+            ctx.StoreUser(new FirebaseUser { IdToken = "b", RefreshToken = "refresh-b", LocalId = "uid-b" });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{ "id_token": "a2", "refresh_token": "refresh-a", "user_id": "uid-a", "expires_in": "3600" }""")
+            });
+        });
+
+        Assert.False(await ctx.Service.UnregisterAsync());
+
+        Assert.Single(ctx.Handler.Requests); // only the refresh, no delete
+        Assert.Equal("uid-b", ctx.StoredUser!.LocalId);
+    }
 }

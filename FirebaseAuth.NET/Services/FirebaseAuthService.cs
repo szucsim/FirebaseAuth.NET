@@ -402,7 +402,7 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
     {
         try
         {
-            var current = await GetCurrentUserAsync(ct);
+            var current = await GetSameUserAsync(ct);
             if (current == null || string.IsNullOrWhiteSpace(current.IdToken))
             {
                 _logger.LogWarning("ResendEmailVerification failed: no authenticated user.");
@@ -497,7 +497,7 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
     {
         try
         {
-            var current = await GetCurrentUserAsync(ct);
+            var current = await GetSameUserAsync(ct);
             if (current == null || string.IsNullOrWhiteSpace(current.IdToken))
             {
                 _logger.LogWarning("Unregister failed: no authenticated user.");
@@ -538,7 +538,7 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
     {
         try
         {
-            var current = await GetCurrentUserAsync(ct);
+            var current = await GetSameUserAsync(ct);
             if (current == null || string.IsNullOrWhiteSpace(current.IdToken))
             {
                 _logger.LogWarning("ChangePassword failed: no authenticated user.");
@@ -662,6 +662,15 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
 
     private bool NeedsRefresh(FirebaseUser user) => DateTime.UtcNow >= user.ExpiryUtc - _refreshSkew;
 
+    // For calls that change the account: if someone else signed in while the token was being refreshed,
+    // return null instead of letting the change hit the other account.
+    private async Task<FirebaseUser?> GetSameUserAsync(CancellationToken ct)
+    {
+        var before = await LoadUserAsync();
+        var current = await GetCurrentUserAsync(ct);
+        return current?.LocalId == before?.LocalId ? current : null;
+    }
+
     private async Task<FirebaseUser?> LoadUserAsync()
     {
         var json = await _storage.GetAsync(StoredUserKey);
@@ -670,6 +679,10 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
 
     private async Task SaveUserAsync(FirebaseUser user)
     {
+        // Firebase sends "" for a missing name or photo; use null so callers can write DisplayName ?? Email.
+        if (user.DisplayName == "") user.DisplayName = null;
+        if (user.PhotoUrl == "") user.PhotoUrl = null;
+
         var json = JsonSerializer.Serialize(user);
         await _storage.SetAsync(StoredUserKey, json);
     }
@@ -789,7 +802,7 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
     {
         try
         {
-            var current = await GetCurrentUserAsync(ct);
+            var current = await GetSameUserAsync(ct);
             if (current == null || string.IsNullOrWhiteSpace(current.IdToken))
             {
                 _logger.LogWarning("StartEmailChange failed: no authenticated user.");
@@ -874,6 +887,9 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
                 {
                     current.LocalId = idEl.GetString() ?? current.LocalId;
                 }
+                // Firebase leaves these out when they are not set.
+                current.DisplayName = u.TryGetProperty("displayName", out var nameEl) ? nameEl.GetString() : null;
+                current.PhotoUrl = u.TryGetProperty("photoUrl", out var photoEl) ? photoEl.GetString() : null;
                 await SaveUserAsync(current);
                 return current;
             }
