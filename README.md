@@ -235,7 +235,7 @@ Call it from the UI thread, for example in a button handler. Cancelling returns 
    ```bash
    firebase deploy --only hosting --project YOUR_PROJECT
    ```
-   This replaces the site currently on that project's Firebase Hosting. If you already have one, add `auth.html` to it instead.
+   This replaces the site currently on that project's Firebase Hosting. If you already have one, add `auth.html` to it instead, and copy `cleanUrls` and the `headers` block from the sample `firebase.json`; without `cleanUrls`, `/auth` is not found.
 3. Register `https://YOUR_PROJECT.web.app/auth` as a redirect address with the provider. For Google: Google Cloud console > Credentials > the *Web client* created by Firebase > Authorized redirect URIs.
 4. Let the app receive `myapp://auth`. This is the standard MAUI [`WebAuthenticator` setup](https://learn.microsoft.com/dotnet/maui/platform-integration/communication/authentication).
 
@@ -283,7 +283,8 @@ Call it from the UI thread, for example in a button handler. Cancelling returns 
 When the app already has the provider's token, pass it directly. No page is needed.
 
 ```csharp
-var apple = await AppleSignInAuthenticator.Default.AuthenticateAsync();
+var apple = await AppleSignInAuthenticator.Default.AuthenticateAsync(
+    new AppleSignInAuthenticator.Options { IncludeEmailScope = true, IncludeFullNameScope = true });
 var user = await _auth.LoginWithProviderAsync(
     ProviderCredential.FromIdToken("apple.com", apple.IdToken));
 ```
@@ -404,7 +405,7 @@ Console.WriteLine(deleted ? "Account deleted." : "Account deletion failed.");
 ---
 
 ## 🌐 Cross-platform notes
-- Uses `ILogger` and Polly for transient retry (timeouts, 5xx, 429). Sign-up (`RegisterAsync`) is sent once and never retried, so a retry can't turn a slow success into `EmailExists`.
+- Uses `ILogger` and Polly for transient retry (timeouts, 5xx, 429). Sign-up (`RegisterAsync`) and the final step of a provider login are sent once and never retried, because they can create the account.
 - `GetCurrentUserAsync` refreshes the token under a lock: when many calls arrive with an expiring token, only one refresh request is made and the others reuse its result.
 - No platform-specific code in core library (pure .NET).
 - Works in Blazor WASM (Google endpoints support CORS).

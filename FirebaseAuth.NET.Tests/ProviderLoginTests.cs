@@ -117,6 +117,7 @@ public class ProviderLoginTests
     [InlineData("INVALID_CREDENTIAL_OR_PROVIDER_ID : Invalid IdP response/credential: http://localhost?id_token=secret-token", AuthErrorReason.InvalidProviderCredential)]
     [InlineData("MISSING_OR_INVALID_NONCE : Nonce is missing", AuthErrorReason.InvalidProviderCredential)]
     [InlineData("OPERATION_NOT_ALLOWED : The identity provider is not enabled.", AuthErrorReason.OperationNotAllowed)]
+    [InlineData("INVALID_ARGUMENT: INVALID_IDP_RESPONSE : secret-token", AuthErrorReason.InvalidProviderCredential)]
     [InlineData("USER_DISABLED", AuthErrorReason.UserDisabled)]
     public async Task Firebase_error_is_mapped_without_echoed_tokens(string firebaseMessage, AuthErrorReason expected)
     {
@@ -248,6 +249,17 @@ public class ProviderLoginTests
             ctx.Service.LoginWithProviderAsync("google.com", RedirectUri, (_, _) => throw new InvalidOperationException("must not open")));
 
         Assert.Equal(AuthErrorReason.OperationNotAllowed, ex.Reason);
+    }
+
+    [Fact]
+    public async Task Token_login_is_not_retried()
+    {
+        var ctx = AuthTestContext.Throwing();
+        ctx.Handler.RespondFirebaseError("INTERNAL_ERROR", HttpStatusCode.ServiceUnavailable);
+
+        await Assert.ThrowsAsync<FirebaseAuthException>(() => ctx.Service.LoginWithProviderAsync(GoogleToken));
+
+        Assert.Single(ctx.Handler.Requests);
     }
 
     [Fact]

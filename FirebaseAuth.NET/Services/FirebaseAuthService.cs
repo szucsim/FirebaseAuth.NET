@@ -118,7 +118,7 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
 
         // Firebase requires a requestUri even when no redirect took place; it documents http://localhost for this case.
         var payload = new { postBody = credential.PostBody, requestUri = "http://localhost", returnSecureToken = true };
-        return SignInWithIdpAsync(credential.ProviderId, payload, retry: true, ct);
+        return SignInWithIdpAsync(credential.ProviderId, payload, ct);
     }
 
     /// <inheritdoc />
@@ -181,8 +181,7 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
             // in place of the app's own callback address (e.g. myapp://auth).
             var requestUri = redirectUri.AbsoluteUri + callback.Query + callback.Fragment;
 
-            // The provider's code works once, so a retry could only hide the real outcome.
-            return await SignInWithIdpAsync(providerId, new { requestUri, sessionId, returnSecureToken = true }, retry: false, ct);
+            return await SignInWithIdpAsync(providerId, new { requestUri, sessionId, returnSecureToken = true }, ct);
         }
         catch (FirebaseAuthException ex)
         {
@@ -202,14 +201,13 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
     private static bool IsAccessDenied(Uri callback) =>
         $"{callback.Query}&{callback.Fragment}".Split('?', '#', '&').Contains("error=access_denied");
 
-    private async Task<FirebaseUser?> SignInWithIdpAsync(string providerId, object payload, bool retry, CancellationToken ct)
+    private async Task<FirebaseUser?> SignInWithIdpAsync(string providerId, object payload, CancellationToken ct)
     {
         try
         {
-            Task<HttpResponseMessage> Send() =>
-                _http.PostAsJsonAsync($"{BaseUrl}/accounts:signInWithIdp?key={_apiKey}", payload, ct);
-
-            using var response = retry ? await _retryPolicy.ExecuteAsync(Send) : await Send();
+            // Sent exactly once, like sign-up: this can create the account and use up a single-use credential,
+            // so a retry after a lost reply could fail or report an existing user.
+            using var response = await _http.PostAsJsonAsync($"{BaseUrl}/accounts:signInWithIdp?key={_apiKey}", payload, ct);
 
             if (!response.IsSuccessStatusCode)
             {
@@ -717,7 +715,8 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
         if (codeOnly)
         {
             // Firebase can echo the provider's tokens after the error code; keep them out of the exception.
-            code = code?.Split(':', 2)[0].Trim();
+            // Codes can be nested ("INVALID_ARGUMENT: INVALID_IDP_RESPONSE : details"), so keep every leading one.
+            code = code == null ? null : string.Join(": ", code.Split(':', StringSplitOptions.TrimEntries).TakeWhile(IsErrorCode));
             message = code;
         }
 
@@ -726,6 +725,9 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
         var fullMessage = string.IsNullOrWhiteSpace(message) ? context : $"{context}: {message}";
         throw new FirebaseAuthException(reason, fullMessage, code, status);
     }
+
+    private static bool IsErrorCode(string text) =>
+        text.Length > 0 && text.All(c => char.IsAsciiLetterUpper(c) || c == '_');
 
     private static AuthErrorReason MapErrorCode(string? code)
     {
