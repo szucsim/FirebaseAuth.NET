@@ -18,6 +18,10 @@ namespace FirebaseAuth.NET.Services
         RequiresRecentLogin,
         NetworkError,
         MissingRefreshToken,
-        InvalidRefreshToken
+        InvalidRefreshToken,
+        /// <summary>The identity provider's token or login result was rejected.</summary>
+        InvalidProviderCredential,
+        /// <summary>The email already belongs to an account that uses another sign-in method.</summary>
+        AccountExistsWithDifferentCredential
     }
 }

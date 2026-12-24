@@ -24,6 +24,8 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
     private const string RefreshUrl = "https://securetoken.googleapis.com/v1/token";
     private const string StoredUserKey = "firebase_user";
 
+    private static readonly JsonSerializerOptions ResponseJsonOptions = new(JsonSerializerDefaults.Web);
+
     private readonly AsyncRetryPolicy<HttpResponseMessage> _retryPolicy;
 
     // Ensures only one token refresh runs at a time; concurrent callers wait and reuse its result.
@@ -105,6 +107,149 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
         {
             RethrowIfConfigured(ex, "Error logging in user");
             _logger.LogError(ex, "Error logging in user {Email}", email);
+            return null;
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<FirebaseUser?> LoginWithProviderAsync(ProviderCredential credential, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(credential);
+
+        // Firebase requires a requestUri even when no redirect took place; it documents http://localhost for this case.
+        var payload = new { postBody = credential.PostBody, requestUri = "http://localhost", returnSecureToken = true };
+        return SignInWithIdpAsync(credential.ProviderId, payload, retry: true, ct);
+    }
+
+    /// <inheritdoc />
+    public Task<FirebaseUser?> LoginWithProviderAsync(string providerId, Uri redirectUri, Func<Uri, CancellationToken, Task<Uri?>> openBrowser, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerId);
+        ArgumentNullException.ThrowIfNull(redirectUri);
+        ArgumentNullException.ThrowIfNull(openBrowser);
+        if (!redirectUri.IsAbsoluteUri || redirectUri.Query.Length > 0 || redirectUri.Fragment.Length > 0)
+        {
+            throw new ArgumentException("The redirect URI must be absolute, without a query or fragment.", nameof(redirectUri));
+        }
+
+        return LoginInBrowserAsync(providerId, redirectUri, openBrowser, ct);
+    }
+
+    private async Task<FirebaseUser?> LoginInBrowserAsync(string providerId, Uri redirectUri, Func<Uri, CancellationToken, Task<Uri?>> openBrowser, CancellationToken ct)
+    {
+        try
+        {
+            var payload = new Dictionary<string, object?>
+            {
+                ["providerId"] = providerId,
+                ["continueUri"] = redirectUri.AbsoluteUri
+            };
+            // Google's default flow returns tokens in the URL; ask for a single-use code instead.
+            if (providerId == "google.com") payload["authFlowType"] = "CODE_FLOW";
+
+            using var response = await _retryPolicy.ExecuteAsync(() =>
+                _http.PostAsJsonAsync($"{BaseUrl}/accounts:createAuthUri?key={_apiKey}", payload, ct));
+
+            if (!response.IsSuccessStatusCode)
+            {
+                await ThrowIfConfiguredAsync(response, "Starting provider login failed");
+                _logger.LogWarning("Starting {Provider} login failed. Status: {StatusCode}", providerId, response.StatusCode);
+                return null;
+            }
+
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            var authUri = new Uri(doc.RootElement.GetProperty("authUri").GetString()!);
+            var sessionId = doc.RootElement.GetProperty("sessionId").GetString();
+
+            Uri? callback;
+            try
+            {
+                callback = await openBrowser(authUri, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                callback = null;
+            }
+
+            if (callback == null || IsAccessDenied(callback))
+            {
+                _logger.LogInformation("{Provider} login was cancelled.", providerId);
+                return null;
+            }
+
+            // Firebase checks the address the provider redirected to, so put the result back on redirectUri
+            // in place of the app's own callback address (e.g. myapp://auth).
+            var requestUri = redirectUri.AbsoluteUri + callback.Query + callback.Fragment;
+
+            // The provider's code works once, so a retry could only hide the real outcome.
+            return await SignInWithIdpAsync(providerId, new { requestUri, sessionId, returnSecureToken = true }, retry: false, ct);
+        }
+        catch (FirebaseAuthException ex)
+        {
+            if (_options.ThrowOnError) throw;
+            _logger.LogError(ex, "{Provider} login failed", providerId);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            RethrowIfConfigured(ex, "Error logging in with provider");
+            _logger.LogError(ex, "Error logging in with {Provider}", providerId);
+            return null;
+        }
+    }
+
+    // OAuth 2.0 reports "the user said no" as error=access_denied.
+    private static bool IsAccessDenied(Uri callback) =>
+        $"{callback.Query}&{callback.Fragment}".Split('?', '#', '&').Contains("error=access_denied");
+
+    private async Task<FirebaseUser?> SignInWithIdpAsync(string providerId, object payload, bool retry, CancellationToken ct)
+    {
+        try
+        {
+            Task<HttpResponseMessage> Send() =>
+                _http.PostAsJsonAsync($"{BaseUrl}/accounts:signInWithIdp?key={_apiKey}", payload, ct);
+
+            using var response = retry ? await _retryPolicy.ExecuteAsync(Send) : await Send();
+
+            if (!response.IsSuccessStatusCode)
+            {
+                await ThrowIfConfiguredAsync(response, "Provider login failed", codeOnly: true);
+                _logger.LogWarning("{Provider} login failed. Status: {StatusCode}", providerId, response.StatusCode);
+                return null;
+            }
+
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            var user = doc.RootElement.Deserialize<FirebaseUser>(ResponseJsonOptions);
+            if (user == null || string.IsNullOrEmpty(user.IdToken))
+            {
+                // Firebase also answers 200 without tokens, e.g. when the email belongs to another account
+                // and the provider has not verified it.
+                var needConfirmation = doc.RootElement.TryGetProperty("needConfirmation", out var confirmEl) && confirmEl.ValueKind == JsonValueKind.True;
+                throw needConfirmation
+                    ? new FirebaseAuthException(AuthErrorReason.AccountExistsWithDifferentCredential, "Provider login failed: the email is already used with another sign-in method.", "NEED_CONFIRMATION", (int)response.StatusCode)
+                    : new FirebaseAuthException(AuthErrorReason.Unknown, "Provider login failed: Firebase returned no tokens.", null, (int)response.StatusCode);
+            }
+
+            user.ExpiryUtc = DateTime.UtcNow.AddSeconds(int.Parse(user.ExpiresIn ?? "3600"));
+
+            // IsNewUser describes this login only, so it is returned but not persisted.
+            var isNewUser = user.IsNewUser;
+            user.IsNewUser = false;
+            await SaveUserAsync(user);
+            user.IsNewUser = isNewUser;
+
+            return user;
+        }
+        catch (FirebaseAuthException ex)
+        {
+            if (_options.ThrowOnError) throw;
+            _logger.LogError(ex, "{Provider} login failed", providerId);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            RethrowIfConfigured(ex, "Error logging in with provider");
+            _logger.LogError(ex, "Error logging in with {Provider}", providerId);
             return null;
         }
     }
@@ -194,6 +339,7 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
 
                 // The securetoken endpoint does not return the email; keep the one we already know.
                 refreshed.Email ??= latest.Email;
+                KeepProfile(refreshed, latest);
                 await SaveUserAsync(refreshed);
                 return refreshed;
             }
@@ -417,6 +563,7 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
             }
 
             updated.ExpiryUtc = DateTime.UtcNow.AddSeconds(int.Parse(updated.ExpiresIn ?? "3600"));
+            KeepProfile(updated, current);
             await SaveUserAsync(updated);
             return true;
         }
@@ -502,6 +649,14 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
         }
     }
 
+    // Token endpoints do not return the provider profile, so carry over what we already know.
+    private static void KeepProfile(FirebaseUser target, FirebaseUser source)
+    {
+        target.ProviderId ??= source.ProviderId;
+        target.DisplayName ??= source.DisplayName;
+        target.PhotoUrl ??= source.PhotoUrl;
+    }
+
     private bool NeedsRefresh(FirebaseUser user) => DateTime.UtcNow >= user.ExpiryUtc - _refreshSkew;
 
     private async Task<FirebaseUser?> LoadUserAsync()
@@ -516,7 +671,7 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
         await _storage.SetAsync(StoredUserKey, json);
     }
 
-    private async Task ThrowIfConfiguredAsync(HttpResponseMessage response, string context)
+    private async Task ThrowIfConfiguredAsync(HttpResponseMessage response, string context, bool codeOnly = false)
     {
         if (!_options.ThrowOnError) return;
 
@@ -552,6 +707,13 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
         catch
         {
             // ignore parse errors
+        }
+
+        if (codeOnly)
+        {
+            // Firebase can echo the provider's tokens after the error code; keep them out of the exception.
+            code = code?.Split(':', 2)[0].Trim();
+            message = code;
         }
 
         var reason = MapErrorCode(code);
@@ -600,6 +762,9 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
             "CREDENTIAL_TOO_OLD_LOGIN_AGAIN" => AuthErrorReason.RequiresRecentLogin,
             "MISSING_REFRESH_TOKEN" => AuthErrorReason.MissingRefreshToken,
             "INVALID_REFRESH_TOKEN" => AuthErrorReason.InvalidRefreshToken,
+            "INVALID_IDP_RESPONSE" => AuthErrorReason.InvalidProviderCredential,
+            "INVALID_CREDENTIAL_OR_PROVIDER_ID" => AuthErrorReason.InvalidProviderCredential,
+            "MISSING_OR_INVALID_NONCE" => AuthErrorReason.InvalidProviderCredential,
             _ => AuthErrorReason.Unknown
         };
     }

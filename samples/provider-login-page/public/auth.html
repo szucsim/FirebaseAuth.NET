@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Signing in</title>
+  <style>
+    body { font-family: system-ui, sans-serif; text-align: center; padding: 20vh 24px 0; }
+    a { display: inline-block; padding: 12px 24px; }
+  </style>
+</head>
+<body>
+  <p>Signing in…</p>
+  <!-- Some browsers block the automatic jump to an app; tapping the link always counts as a user action. -->
+  <p><a id="return" href="#">Return to app</a></p>
+  <script>
+    // Change this to your app's callback address. Keep it fixed: never read it from the URL.
+    const appCallback = "myapp://auth";
+
+    // The provider returns its result in the query or the fragment; pass both on unchanged.
+    const target = appCallback + location.search + location.hash;
+    document.getElementById("return").href = target;
+    location.replace(target);
+  </script>
+</body>
+</html>
