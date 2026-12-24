@@ -337,6 +337,11 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
                     return null;
                 }
 
+                // The user may have logged out or signed in as someone else while the refresh was in flight.
+                // Their choice wins; saving now would bring the old session back.
+                var stored = await LoadUserAsync();
+                if (stored?.RefreshToken != latest.RefreshToken) return stored;
+
                 // The securetoken endpoint does not return the email; keep the one we already know.
                 refreshed.Email ??= latest.Email;
                 KeepProfile(refreshed, latest);
