@@ -27,7 +27,8 @@
         /// When ThrowOnError is enabled, throws <see cref="FirebaseAuthException"/> on error.
         /// <see cref="FirebaseAuthOptions.AllowRegistration"/> does not apply to provider logins.
         /// </remarks>
-        Task<FirebaseUser?> LoginWithProviderAsync(ProviderCredential credential, CancellationToken ct = default);
+        Task<FirebaseUser?> LoginWithProviderAsync(ProviderCredential credential, CancellationToken ct = default) =>
+            throw new NotSupportedException("This IFirebaseAuthService implementation does not support provider logins.");
 
         /// <summary>
         /// Signs in through the provider's web page. The app supplies the browser, e.g. MAUI's WebAuthenticator.
@@ -48,7 +49,8 @@
         /// When ThrowOnError is enabled, throws <see cref="FirebaseAuthException"/> on error; cancelling still returns null.
         /// <see cref="FirebaseAuthOptions.AllowRegistration"/> does not apply to provider logins.
         /// </remarks>
-        Task<FirebaseUser?> LoginWithProviderAsync(string providerId, Uri redirectUri, Func<Uri, CancellationToken, Task<Uri?>> openBrowser, CancellationToken ct = default);
+        Task<FirebaseUser?> LoginWithProviderAsync(string providerId, Uri redirectUri, Func<Uri, CancellationToken, Task<Uri?>> openBrowser, CancellationToken ct = default) =>
+            throw new NotSupportedException("This IFirebaseAuthService implementation does not support provider logins.");
 
         /// <summary>
         /// Registers a new user with email and password.
