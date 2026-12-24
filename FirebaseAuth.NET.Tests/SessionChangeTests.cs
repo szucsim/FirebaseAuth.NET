@@ -72,6 +72,35 @@ public class SessionChangeTests
     }
 
     [Fact]
+    public async Task Unregister_succeeds_when_storage_cannot_be_read_after_the_delete()
+    {
+        var handler = new FakeHttpMessageHandler();
+        var storage = new UnreadableStorage();
+        await storage.SetAsync(AuthTestContext.StoredUserKey, System.Text.Json.JsonSerializer.Serialize(UserA));
+        handler.RespondWith(_ =>
+        {
+            storage.FailReads = true;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") });
+        });
+        var service = new FirebaseAuthService(new HttpClient(handler), Microsoft.Extensions.Logging.Abstractions.NullLogger<FirebaseAuthService>.Instance,
+            storage, AuthTestContext.ApiKey, new FirebaseAuthOptions { ThrowOnError = true });
+
+        Assert.True(await service.UnregisterAsync());
+
+        storage.FailReads = false;
+        Assert.Null(await storage.GetAsync(AuthTestContext.StoredUserKey));
+    }
+
+    private sealed class UnreadableStorage : FirebaseAuth.NET.Storage.ISecureStorage
+    {
+        private readonly InMemorySecureStorage _inner = new();
+        public bool FailReads { get; set; }
+        public Task SetAsync(string k, string v) => _inner.SetAsync(k, v);
+        public Task<string?> GetAsync(string k) => FailReads ? throw new InvalidOperationException("keystore locked") : _inner.GetAsync(k);
+        public void Remove(string k) => _inner.Remove(k);
+    }
+
+    [Fact]
     public async Task RefreshUserInfo_keeps_tokens_refreshed_meanwhile()
     {
         var ctx = AuthTestContext.Throwing();

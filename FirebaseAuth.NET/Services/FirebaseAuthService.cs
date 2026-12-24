@@ -690,8 +690,19 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
         return current?.LocalId == before?.LocalId ? current : null;
     }
 
-    private async Task<bool> IsStillSignedInAsync(FirebaseUser user) =>
-        await LoadUserAsync() is { } stored && stored.LocalId == user.LocalId;
+    private async Task<bool> IsStillSignedInAsync(FirebaseUser user)
+    {
+        try
+        {
+            return await LoadUserAsync() is { } stored && stored.LocalId == user.LocalId;
+        }
+        catch (Exception ex)
+        {
+            // Firebase already made the change, so a failed read must not report it as failed.
+            _logger.LogWarning(ex, "Could not read the stored user; assuming the session is unchanged.");
+            return true;
+        }
+    }
 
     private async Task<FirebaseUser?> LoadUserAsync()
     {
