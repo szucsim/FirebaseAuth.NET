@@ -17,6 +17,42 @@
         Task<FirebaseUser?> LoginAsync(string email, string password, CancellationToken ct = default);
 
         /// <summary>
+        /// Signs in with a token the app already received from an identity provider (Google, Apple, Facebook, ...).
+        /// Firebase creates the account on the first login.
+        /// </summary>
+        /// <param name="credential">The provider's token, see <see cref="ProviderCredential"/>.</param>
+        /// <param name="ct">Cancellation token.</param>
+        /// <returns>The authenticated <see cref="FirebaseUser"/> or null on failure.</returns>
+        /// <remarks>
+        /// When ThrowOnError is enabled, throws <see cref="FirebaseAuthException"/> on error.
+        /// <see cref="FirebaseAuthOptions.AllowRegistration"/> does not apply to provider logins.
+        /// </remarks>
+        Task<FirebaseUser?> LoginWithProviderAsync(ProviderCredential credential, CancellationToken ct = default) =>
+            throw new NotSupportedException("This IFirebaseAuthService implementation does not support provider logins.");
+
+        /// <summary>
+        /// Signs in through the provider's web page. The app supplies the browser, e.g. MAUI's WebAuthenticator.
+        /// Firebase creates the account on the first login.
+        /// </summary>
+        /// <param name="providerId">The Firebase provider ID, e.g. "google.com", "facebook.com", "github.com" or "microsoft.com".</param>
+        /// <param name="redirectUri">
+        /// The address the provider returns to. It must be registered with the provider, and have no query or fragment.
+        /// For a mobile app this is an https page that forwards to the app.
+        /// </param>
+        /// <param name="openBrowser">
+        /// Opens the given address in a browser and returns the full callback address the app received,
+        /// or null when the user cancelled. Throwing <see cref="OperationCanceledException"/> also counts as cancelled.
+        /// </param>
+        /// <param name="ct">Cancellation token.</param>
+        /// <returns>The authenticated <see cref="FirebaseUser"/>, or null on failure or when the user cancelled.</returns>
+        /// <remarks>
+        /// When ThrowOnError is enabled, throws <see cref="FirebaseAuthException"/> on error; cancelling still returns null.
+        /// <see cref="FirebaseAuthOptions.AllowRegistration"/> does not apply to provider logins.
+        /// </remarks>
+        Task<FirebaseUser?> LoginWithProviderAsync(string providerId, Uri redirectUri, Func<Uri, CancellationToken, Task<Uri?>> openBrowser, CancellationToken ct = default) =>
+            throw new NotSupportedException("This IFirebaseAuthService implementation does not support provider logins.");
+
+        /// <summary>
         /// Registers a new user with email and password.
         /// </summary>
         /// <param name="email">The email to register.</param>

@@ -5,15 +5,15 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <PackageId>FirebaseAuth.NET</PackageId>
-    <Version>1.10.0</Version>
+    <Version>1.11.0</Version>
     <Authors>Imre Szücs</Authors>
     <Company></Company>
-    <Description>Cross-platform Firebase Auth service for .NET (MAUI, Blazor, Console, etc.). Supports login, registration, password reset, auto token refresh, unregister (account deletion), password change, email change flow, and typed error mapping including refresh token errors.</Description>
+    <Description>Cross-platform Firebase Auth service for .NET (MAUI, Blazor, Console, etc.). Supports email and password login, Google and other provider logins, registration, password reset, auto token refresh, unregister (account deletion), password change, email change flow, and typed error mapping including refresh token errors.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/szucsim/FirebaseAuth.NET</RepositoryUrl>
     <PackageProjectUrl>https://github.com/szucsim/FirebaseAuth.NET</PackageProjectUrl>
     <RepositoryType>git</RepositoryType>
-    <PackageTags>firebase;auth;dotnet;maui;net8;net9;net10;net11</PackageTags>
+    <PackageTags>firebase;auth;google;oauth;dotnet;maui;net8;net9;net10;net11</PackageTags>
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
     <PackageReadmeFile>README.md</PackageReadmeFile>
 
@@ -23,6 +23,7 @@
     <NoWarn>$(NoWarn);1591</NoWarn>
 
     <PackageReleaseNotes>
+      1.11.0: Added LoginWithProviderAsync for Google, Apple, Facebook and other providers, either with a token the app already has or through a browser the app supplies (no UI, no new packages). FirebaseUser now has ProviderId, DisplayName, PhotoUrl and IsNewUser. New error reasons: InvalidProviderCredential and AccountExistsWithDifferentCredential. A token refresh in flight no longer undoes a logout or a new login, and account changes stop if another user signed in meanwhile. Existing IFirebaseAuthService implementations keep compiling; the new methods throw NotSupportedException there until implemented.
       1.10.0: Added a net11.0 target. Token refresh is serialized (concurrent callers share one refresh), happens TokenRefreshSkew (default 1 minute) before expiry, keeps the stored Email, and GetCurrentUserAsync returns null (instead of the expired user) when refreshing an expired token fails. RegisterAsync (signUp) is no longer retried. Added AddFirebaseAuth() / AddFirebaseAuth&lt;TStorage&gt;() DI registration helpers.
       1.9.0: Added ResendEmailVerificationAsync for existing users; resends only when email is not yet verified.
       1.8.0: RegisterAsync now sends Firebase email verification immediately after successful registration.

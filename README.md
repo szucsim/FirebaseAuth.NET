@@ -1,9 +1,9 @@
 # 🔐 FirebaseAuth.NET
 
 A simple, cross-platform **Firebase Authentication** library for MAUI, Blazor, Console, etc. targeting .NET 8, .NET 9, .NET 10, or .NET 11.
-Supports **Email + Password** login, registration, password reset, token persistence with secure storage abstraction, account deletion (unregister), password change, email change flow, user profile refresh, and granular error mapping.
+Supports **Email + Password** login, **Google and other provider logins**, registration, password reset, token persistence with secure storage abstraction, account deletion (unregister), password change, email change flow, user profile refresh, and granular error mapping.
 
-Current version: 1.10.0
+Current version: 1.11.0
 
 ---
 
@@ -20,6 +20,7 @@ NuGet: https://www.nuget.org/packages/FirebaseAuth.NET
 ## 🧱 Features
 
 ✅ Email + Password Authentication  
+✅ Provider logins (Google, Apple, Facebook, GitHub, Microsoft) with your own UI and no extra packages  
 ✅ Registration (optional disable, sends verification email immediately on success)  
 ✅ Resend Verification Email for existing unverified users  
 ✅ Password Reset  
@@ -44,6 +45,7 @@ NuGet: https://www.nuget.org/packages/FirebaseAuth.NET
 - `InvalidIdToken`, `TokenExpired`
 - `MissingRefreshToken`, `InvalidRefreshToken`
 - `RequiresRecentLogin`, `OperationNotAllowed`
+- `InvalidProviderCredential`, `AccountExistsWithDifferentCredential`
 
 ### TokenExpired vs InvalidIdToken vs Refresh Token Errors
 - `TokenExpired`: ID token lifetime elapsed; library attempts refresh automatically using stored refresh token. On success you transparently continue.
@@ -208,6 +210,96 @@ _auth.Logout();
 
 ---
 
+## 🔑 Google and other provider logins
+
+The library shows no UI: you draw the button, and your app opens the browser. Both ways return the same `FirebaseUser` as `LoginAsync`, plus `ProviderId`, `DisplayName`, `PhotoUrl` and `IsNewUser`.
+
+### Browser login (Google, Facebook, GitHub, Microsoft)
+
+```csharp
+var user = await _auth.LoginWithProviderAsync(
+    "google.com",                                   // or "facebook.com", "github.com", "microsoft.com"
+    new Uri("https://YOUR_PROJECT.web.app/auth"),   // the page from step 2
+    async (url, _) => (await WebAuthenticator.Default.AuthenticateAsync(
+        url, new Uri("myapp://auth"))).CallbackUri);
+
+if (user == null) return; // cancelled (or failed, when ThrowOnError is false)
+```
+
+Call it from the UI thread, for example in a button handler. Cancelling returns null, even with `ThrowOnError = true`.
+
+**One-time setup**
+
+1. In the Firebase console, open Authentication > Sign-in method and enable the provider. Google works right away; the others ask for an app ID and secret from the provider. The secret stays in Firebase, never in your app.
+2. Deploy the small return page in [`samples/provider-login-page`](https://github.com/szucsim/FirebaseAuth.NET/tree/master/samples/provider-login-page). Providers such as Google do not return straight to an app address like `myapp://` on Android, so this page forwards the result. Set `appCallback` in `public/auth.html` to your app's address, then run:
+   ```bash
+   firebase deploy --only hosting --project YOUR_PROJECT
+   ```
+   This replaces the site currently on that project's Firebase Hosting. If you already have one, add `auth.html` to it instead, and copy `cleanUrls` and the `headers` block from the sample `firebase.json`; without `cleanUrls`, `/auth` is not found.
+3. Register `https://YOUR_PROJECT.web.app/auth` as a redirect address with the provider. For Google: Google Cloud console > Credentials > the *Web client* created by Firebase > Authorized redirect URIs.
+4. Let the app receive `myapp://auth`. This is the standard MAUI [`WebAuthenticator` setup](https://learn.microsoft.com/dotnet/maui/platform-integration/communication/authentication).
+
+   `Platforms/Android/WebAuthenticationCallbackActivity.cs`
+   ```csharp
+   using Android.App;
+   using Android.Content;
+   using Android.Content.PM;
+
+   namespace MyApp;
+
+   [Activity(NoHistory = true, LaunchMode = LaunchMode.SingleTop, Exported = true)]
+   [IntentFilter(new[] { Intent.ActionView },
+       Categories = new[] { Intent.CategoryDefault, Intent.CategoryBrowsable },
+       DataScheme = "myapp")]
+   public class WebAuthenticationCallbackActivity : WebAuthenticatorCallbackActivity { }
+   ```
+
+   `Platforms/Android/AndroidManifest.xml`, inside `<manifest>`
+   ```xml
+   <queries>
+     <intent>
+       <action android:name="android.support.customtabs.action.CustomTabsService" />
+     </intent>
+   </queries>
+   ```
+
+   `Platforms/iOS/Info.plist`, inside the main `<dict>`
+   ```xml
+   <key>CFBundleURLTypes</key>
+   <array>
+     <dict>
+       <key>CFBundleURLName</key>
+       <string>myapp</string>
+       <key>CFBundleURLSchemes</key>
+       <array>
+         <string>myapp</string>
+       </array>
+     </dict>
+   </array>
+   ```
+
+### Token login (Apple on iOS, or any native SDK)
+
+When the app already has the provider's token, pass it directly. No page is needed.
+
+```csharp
+var apple = await AppleSignInAuthenticator.Default.AuthenticateAsync(
+    new AppleSignInAuthenticator.Options { IncludeEmailScope = true, IncludeFullNameScope = true });
+var user = await _auth.LoginWithProviderAsync(
+    ProviderCredential.FromIdToken("apple.com", apple.IdToken));
+```
+
+Use `ProviderCredential.FromAccessToken(...)` for providers that issue an access token, such as Facebook and GitHub.
+
+### Good to know
+- The first login creates the Firebase account. `AllowRegistration = false` only blocks `RegisterAsync`.
+- `AccountExistsWithDifferentCredential`: the email already has an account and the provider has not verified the email. Ask the user to log in the way they did before.
+- If a user registered with a password but never verified the email, logging in with Google on the same address can remove that password. The account and its user ID stay the same.
+- Apple requires iOS apps that offer Google or similar logins to also offer a privacy-focused option such as Sign in with Apple ([guideline 4.8](https://developer.apple.com/app-store/review/guidelines/), with some exceptions).
+- Not supported yet: Apple login in the browser, and linking a provider to an existing account.
+
+---
+
 ## 🧪 Full Console App Example
 ```csharp
 using FirebaseAuth.NET.Services;
@@ -313,7 +405,7 @@ Console.WriteLine(deleted ? "Account deleted." : "Account deletion failed.");
 ---
 
 ## 🌐 Cross-platform notes
-- Uses `ILogger` and Polly for transient retry (timeouts, 5xx, 429). Sign-up (`RegisterAsync`) is sent once and never retried, so a retry can't turn a slow success into `EmailExists`.
+- Uses `ILogger` and Polly for transient retry (timeouts, 5xx, 429). Sign-up (`RegisterAsync`) and the final step of a provider login are sent once and never retried, because they can create the account.
 - `GetCurrentUserAsync` refreshes the token under a lock: when many calls arrive with an expiring token, only one refresh request is made and the others reuse its result.
 - No platform-specific code in core library (pure .NET).
 - Works in Blazor WASM (Google endpoints support CORS).
@@ -321,7 +413,7 @@ Console.WriteLine(deleted ? "Account deleted." : "Account deletion failed.");
 ---
 
 ## 📘 API Surface
-Key methods: `LoginAsync`, `RegisterAsync`, `GetCurrentUserAsync`, `SendPasswordResetEmailAsync`, `StartEmailChangeAsync`, `RefreshUserInfoAsync`, `ChangePasswordAsync`, `UnregisterAsync`, `Logout`.
+Key methods: `LoginAsync`, `LoginWithProviderAsync`, `RegisterAsync`, `GetCurrentUserAsync`, `SendPasswordResetEmailAsync`, `StartEmailChangeAsync`, `RefreshUserInfoAsync`, `ChangePasswordAsync`, `UnregisterAsync`, `Logout`.
 
 ---
 
