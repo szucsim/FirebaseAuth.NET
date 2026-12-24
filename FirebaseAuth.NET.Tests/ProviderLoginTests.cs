@@ -302,7 +302,7 @@ public class ProviderLoginTests
     }
 
     [Fact]
-    public async Task RefreshUserInfo_updates_the_profile()
+    public async Task RefreshUserInfo_updates_the_profile_and_keeps_missing_values()
     {
         var ctx = new AuthTestContext();
         ctx.Handler
@@ -313,7 +313,7 @@ public class ProviderLoginTests
         var user = await ctx.Service.RefreshUserInfoAsync();
 
         Assert.Equal("New Name", user!.DisplayName);
-        Assert.Null(user.PhotoUrl);
+        Assert.Equal("https://example.com/ann.png", user.PhotoUrl); // not in the reply, so kept
         Assert.Equal("google.com", user.ProviderId);
         Assert.Equal("New Name", ctx.StoredUser!.DisplayName);
     }

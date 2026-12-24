@@ -893,9 +893,9 @@ public sealed class FirebaseAuthService : IFirebaseAuthService
                 {
                     current.LocalId = idEl.GetString() ?? current.LocalId;
                 }
-                // Firebase leaves these out when they are not set.
-                current.DisplayName = u.TryGetProperty("displayName", out var nameEl) ? nameEl.GetString() : null;
-                current.PhotoUrl = u.TryGetProperty("photoUrl", out var photoEl) ? photoEl.GetString() : null;
+                // A missing value can still exist on the linked provider, so keep what the provider login gave us.
+                if (u.TryGetProperty("displayName", out var nameEl)) current.DisplayName = nameEl.GetString();
+                if (u.TryGetProperty("photoUrl", out var photoEl)) current.PhotoUrl = photoEl.GetString();
                 await SaveUserAsync(current);
                 return current;
             }
